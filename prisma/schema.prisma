@@ -1,0 +1,221 @@
+// ==========================================
+// Prisma Schema: Wine Shop Retail Ledger System
+// Database: PostgreSQL 16
+// Includes: Shop, Brand, DailySheet, SheetItem,
+//           Invoice, SystemError, SyncJob Outbox,
+//           and NextAuth Core Models
+// ==========================================
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ------------------------------------------
+// NextAuth Models (Adapter compliant)
+// ------------------------------------------
+
+model Account {
+  id                String  @id @default(uuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(uuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model User {
+  id            String    @id @default(uuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  accounts      Account[]
+  sessions      Session[]
+  shops         Shop[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ------------------------------------------
+// Core Wine Shop Multi-Tenant Models
+// ------------------------------------------
+
+model Shop {
+  id                 String        @id @default(uuid())
+  ownerGoogleId      String        @unique // Sub / Google Account ID
+  userId             String?
+  user               User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  name               String
+  area               String
+  gdriveRootFolderId String?
+  gdriveGenFolderId  String?
+  gdriveInvFolderId  String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  sheets             DailySheet[]
+  brands             Brand[]
+  errors             SystemError[]
+  syncJobs           SyncJob[]
+  invoices           Invoice[]
+
+  @@index([ownerGoogleId])
+}
+
+model Brand {
+  id             String      @id @default(uuid())
+  shopId         String
+  shop           Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  name           String
+  size           String      // "Q", "P", "N", "D", "L", or "" (Blank for Beer)
+  packMultiplier Int         @default(12) // Bottles per case
+  aliases        String[]    @default([]) // Depot challan variations
+  displayOrder   Int         @default(0)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  items          SheetItem[]
+
+  @@unique([shopId, name, size])
+  @@index([shopId, displayOrder])
+}
+
+model DailySheet {
+  id             String        @id @default(uuid())
+  shopId         String
+  shop           Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  sheetDate      String        // ISO String "YYYY-MM-DD" to avoid timezone drift
+  totalSales     Float         @default(0)
+  expenses       Float         @default(0)
+  netCounterCash Float         @default(0)
+  status         String        @default("GENERATED") // GENERATED, DRAFT
+  version        Int           @default(1)
+  gdriveFileId   String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  items          SheetItem[]
+  invoices       Invoice[]
+  errors         SystemError[]
+  syncJobs       SyncJob[]
+
+  @@unique([shopId, sheetDate])
+  @@index([shopId, sheetDate])
+}
+
+model SheetItem {
+  id         String     @id @default(uuid())
+  sheetId    String
+  sheet      DailySheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  brandId    String
+  brand      Brand      @relation(fields: [brandId], references: [id])
+  brandName  String
+  size       String
+  obStock    Int        @default(0)
+  received   Int        @default(0)
+  totalStock Int        @default(0)
+  cbStock    Int        @default(0)
+  sales      Int        @default(0)
+  rate       Float      @default(0)
+  amount     Float      @default(0)
+
+  @@unique([sheetId, brandId])
+  @@index([sheetId])
+}
+
+model Invoice {
+  id           String     @id @default(uuid())
+  sheetId      String
+  sheet        DailySheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  shopId       String
+  shop         Shop       @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  filename     String
+  fileHash     String     // SHA-256 hash to prevent duplicate uploads
+  fileSize     Int
+  gdriveFileId String?
+  uploadDate   DateTime   @default(now())
+
+  syncJobs     SyncJob[]
+
+  @@unique([sheetId, fileHash])
+  @@index([shopId, sheetId])
+}
+
+model SystemError {
+  id          String     @id @default(uuid())
+  shopId      String
+  shop        Shop       @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  sheetId     String
+  sheet       DailySheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  sheetDate   String     // "YYYY-MM-DD"
+  brandName   String
+  size        String
+  description String
+  isResolved  Boolean    @default(false)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([shopId, isResolved])
+  @@index([sheetId, isResolved])
+  @@index([sheetId, brandName, size])
+}
+
+// ------------------------------------------
+// Transactional Outbox Pattern for Asynchronous Drive Sync Worker
+// ------------------------------------------
+
+model SyncJob {
+  id          String      @id @default(uuid())
+  shopId      String
+  shop        Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  sheetId     String?
+  sheet       DailySheet? @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  invoiceId   String?
+  invoice     Invoice?    @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  jobType     String      // "SHEET_JSON", "INVOICE_PDF"
+  status      String      @default("PENDING") // PENDING, PROCESSING, COMPLETED, FAILED
+  payload     Json?       // Optional job-specific parameters
+  attempts    Int         @default(0)
+  lastError   String?
+  scheduledAt DateTime    @default(now())
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([status, scheduledAt])
+  @@index([shopId])
+  @@index([sheetId])
+}

@@ -1,0 +1,26 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #0f1115;
+  --foreground: #f3f4f6;
+}
+
+body {
+  color: var(--foreground);
+  background: var(--background);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  min-height: 100vh;
+}
+
+/* High-contrast spreadsheet table styling */
+.spreadsheet-grid th,
+.spreadsheet-grid td {
+  border: 1px solid #27272a;
+}
+
+.spreadsheet-grid input:focus {
+  outline: 2px solid #f59e0b;
+  outline-offset: -1px;
+}
