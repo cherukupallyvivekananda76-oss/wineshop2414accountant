@@ -11,6 +11,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { GridSummaryState } from "@/lib/grid-state";
+import { stripLeadingZeros } from "@/components/sheet-grid";
 
 export interface SummaryBarProps {
   summary: GridSummaryState;
@@ -78,7 +79,17 @@ export function SummaryBar({
                   spellCheck={false}
                   disabled={readOnly}
                   value={expenses}
-                  onChange={(e) => onExpensesChange(e.target.value)}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onClick={(e) => {
+                    const input = e.currentTarget;
+                    if (input.value === "0") {
+                      input.select();
+                    } else if (input.selectionStart === 0 && input.selectionEnd === 0) {
+                      const len = input.value.length;
+                      input.setSelectionRange(len, len);
+                    }
+                  }}
+                  onChange={(e) => onExpensesChange(stripLeadingZeros(e.target.value))}
                   placeholder="0.00"
                   aria-label="Daily Expenses"
                   className={`w-full bg-transparent border-b text-lg font-mono focus:outline-none transition py-0.5 font-bold ${

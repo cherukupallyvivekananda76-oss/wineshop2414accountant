@@ -29,7 +29,7 @@ export async function POST(
       );
     }
 
-    const { name, area } = body || {};
+    const { name, area, licenseNumber, phone } = body || {};
 
     if (!name || typeof name !== "string" || !name.trim()) {
       return Response.json(
@@ -54,12 +54,45 @@ export async function POST(
       );
     }
 
+    // In live mode, ensure the User record exists in PostgreSQL before linking Shop.userId
+    let resolvedUserId = user.id || null;
+    if (!context?.prismaClient && resolvedUserId && typeof db.user?.upsert === "function") {
+      try {
+        const normalizedEmail = user.email?.trim().toLowerCase() || null;
+        const existingByEmail = normalizedEmail
+          ? await db.user.findUnique({ where: { email: normalizedEmail } })
+          : null;
+
+        if (existingByEmail) {
+          resolvedUserId = existingByEmail.id;
+        } else {
+          const upserted = await db.user.upsert({
+            where: { id: resolvedUserId },
+            update: {
+              name: user.name || undefined,
+              email: normalizedEmail || undefined,
+              googleSub: ownerGoogleId,
+            },
+            create: {
+              id: resolvedUserId,
+              email: normalizedEmail,
+              name: user.name || "Counter Operator",
+              googleSub: ownerGoogleId,
+            },
+          });
+          resolvedUserId = upserted.id;
+        }
+      } catch {
+        // Ignore in isolated mock DB environments
+      }
+    }
+
     // Check if a shop already exists for this owner
     const existingShop = await db.shop.findFirst({
       where: {
         OR: [
           { ownerGoogleId },
-          ...(user.id ? [{ userId: user.id }] : []),
+          ...(resolvedUserId ? [{ userId: resolvedUserId }] : []),
         ],
       },
     });
@@ -78,13 +111,21 @@ export async function POST(
     // 1. Create the new Shop record
     let shop: any;
     try {
+      const createData: Record<string, any> = {
+        name: name.trim(),
+        area: area.trim(),
+        ownerGoogleId,
+        userId: resolvedUserId,
+      };
+      if (typeof licenseNumber === "string" && licenseNumber.trim()) {
+        createData.licenseNumber = licenseNumber.trim();
+      }
+      if (typeof phone === "string" && phone.trim()) {
+        createData.phone = phone.trim();
+      }
+
       shop = await db.shop.create({
-        data: {
-          name: name.trim(),
-          area: area.trim(),
-          ownerGoogleId,
-          userId: user.id || null,
-        },
+        data: createData,
       });
     } catch (createErr: any) {
       if (createErr?.code === "P2002") {
@@ -113,6 +154,21 @@ export async function POST(
         // Ignore secondary deletion error
       }
       throw seedErr;
+    }
+
+    // In live mode (not unit test mock DB), proactively provision Google Drive folders
+    // (WineShopStock/Generated and WineShopStock/Invoices) in the background
+    if (!context?.prismaClient) {
+      void (async () => {
+        try {
+          const { driveClient } = await import("../../../../lib/drive/drive-client.ts");
+          const { processSyncJobs } = await import("../../../../workers/drive-sync-worker.ts");
+          await driveClient.provisionHierarchy(shop, db);
+          await processSyncJobs({ shopId: shop.id, prismaClient: db });
+        } catch {
+          // Non-blocking: SyncJob worker will retry on next sheet save or invoice upload
+        }
+      })();
     }
 
     return Response.json(

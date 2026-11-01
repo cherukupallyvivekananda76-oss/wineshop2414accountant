@@ -21,6 +21,25 @@ export interface SheetGridProps {
   highlightRow?: string;
 }
 
+export function stripLeadingZeros(val: string): string {
+  if (!val) return val;
+  return val.replace(/^(-?)0+(?=\d)/, "$1");
+}
+
+function handleNumericFocus(e: React.FocusEvent<HTMLInputElement>) {
+  e.currentTarget.select();
+}
+
+function handleNumericClick(e: React.MouseEvent<HTMLInputElement>) {
+  const input = e.currentTarget;
+  if (input.value === "0") {
+    input.select();
+  } else if (input.selectionStart === 0 && input.selectionEnd === 0) {
+    const len = input.value.length;
+    input.setSelectionRange(len, len);
+  }
+}
+
 export function SheetGrid({
   rows,
   onCellChange,
@@ -256,8 +275,14 @@ export function SheetGrid({
                           spellCheck={false}
                           disabled={readOnly}
                           value={row.obStock}
+                          onFocus={handleNumericFocus}
+                          onClick={handleNumericClick}
                           onChange={(e) =>
-                            onCellChange(row.brandId || row.id || "", "obStock", e.target.value)
+                            onCellChange(
+                              row.brandId || row.id || "",
+                              "obStock",
+                              stripLeadingZeros(e.target.value)
+                            )
                           }
                           aria-label={`${row.brandName} ${row.size} Opening Balance`}
                           className="w-full text-right px-2 py-1 bg-stone-950/80 hover:bg-stone-950 border border-stone-800 focus:border-amber-500 rounded text-stone-100 text-xs focus:outline-none focus:ring-1 focus:ring-amber-500 transition disabled:opacity-50"
@@ -273,8 +298,14 @@ export function SheetGrid({
                           spellCheck={false}
                           disabled={readOnly}
                           value={row.received}
+                          onFocus={handleNumericFocus}
+                          onClick={handleNumericClick}
                           onChange={(e) =>
-                            onCellChange(row.brandId || row.id || "", "received", e.target.value)
+                            onCellChange(
+                              row.brandId || row.id || "",
+                              "received",
+                              stripLeadingZeros(e.target.value)
+                            )
                           }
                           aria-label={`${row.brandName} ${row.size} Received Stock`}
                           className="w-full text-right px-2 py-1 bg-stone-950/80 hover:bg-stone-950 border border-stone-800 focus:border-amber-500 rounded text-stone-100 text-xs focus:outline-none focus:ring-1 focus:ring-amber-500 transition disabled:opacity-50"
@@ -296,8 +327,14 @@ export function SheetGrid({
                             spellCheck={false}
                             disabled={readOnly}
                             value={row.cbStock}
+                            onFocus={handleNumericFocus}
+                            onClick={handleNumericClick}
                             onChange={(e) =>
-                              onCellChange(row.brandId || row.id || "", "cbStock", e.target.value)
+                              onCellChange(
+                                row.brandId || row.id || "",
+                                "cbStock",
+                                stripLeadingZeros(e.target.value)
+                              )
                             }
                             aria-label={`${row.brandName} ${row.size} Closing Stock`}
                             title={isCbInvalid ? (row.tooltip || "Closing stock must be between 0 and Total available stock") : undefined}
@@ -336,8 +373,14 @@ export function SheetGrid({
                           spellCheck={false}
                           disabled={readOnly}
                           value={row.rate}
+                          onFocus={handleNumericFocus}
+                          onClick={handleNumericClick}
                           onChange={(e) =>
-                            onCellChange(row.brandId || row.id || "", "rate", e.target.value)
+                            onCellChange(
+                              row.brandId || row.id || "",
+                              "rate",
+                              stripLeadingZeros(e.target.value)
+                            )
                           }
                           aria-label={`${row.brandName} ${row.size} Rate`}
                           className="w-full text-right px-2 py-1 bg-stone-950/80 hover:bg-stone-950 border border-stone-800 focus:border-amber-500 rounded text-stone-100 text-xs focus:outline-none focus:ring-1 focus:ring-amber-500 transition disabled:opacity-50"

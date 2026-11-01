@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -33,27 +33,37 @@ export default function ErrorsDashboardPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<"unresolved" | "resolved" | "all">("unresolved");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const inFlightFilterRef = useRef<string | null>(null);
 
-  const fetchErrors = useCallback(async (filter: string = statusFilter) => {
-    setLoading(true);
-    setErrorMessage(null);
-    try {
-      const res = await fetch(`/api/errors?status=${filter}`);
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.error || `HTTP error ${res.status}`);
+  const fetchErrors = useCallback(
+    async (filter: string = statusFilter, force = false) => {
+      if (!force && inFlightFilterRef.current === filter) {
+        return;
       }
-      const data = await res.json();
-      setErrors(data?.errors || []);
-    } catch (err: any) {
-      setErrorMessage(err.message || "Failed to load discrepancy records");
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter]);
+      inFlightFilterRef.current = filter;
+
+      setLoading(true);
+      setErrorMessage(null);
+      try {
+        const res = await fetch(`/api/errors?status=${filter}`);
+        if (!res.ok) {
+          const errorData = await res.json().catch(() => ({}));
+          throw new Error(errorData.error || `HTTP error ${res.status}`);
+        }
+        const data = await res.json();
+        setErrors(data?.errors || []);
+      } catch (err: any) {
+        setErrorMessage(err.message || "Failed to load discrepancy records");
+      } finally {
+        setLoading(false);
+        inFlightFilterRef.current = null;
+      }
+    },
+    [statusFilter]
+  );
 
   useEffect(() => {
-    fetchErrors(statusFilter);
+    fetchErrors(statusFilter, false);
   }, [statusFilter, fetchErrors]);
 
   const formatBrandAndSize = (brandName: string, size: string) => {
@@ -63,8 +73,6 @@ export default function ErrorsDashboardPage() {
     }
     return `${brandName} (${s})`;
   };
-
-  const unresolvedCount = errors.filter((e) => !e.isResolved).length;
 
   return (
     <div className="space-y-6 py-4">
@@ -127,7 +135,7 @@ export default function ErrorsDashboardPage() {
 
           <button
             type="button"
-            onClick={() => fetchErrors(statusFilter)}
+            onClick={() => fetchErrors(statusFilter, true)}
             disabled={loading}
             title="Refresh List"
             className="p-2 bg-stone-900 hover:bg-stone-800 text-stone-300 border border-stone-800 rounded-lg text-xs font-semibold transition disabled:opacity-50"
@@ -216,27 +224,20 @@ export default function ErrorsDashboardPage() {
                         !err.isResolved ? "bg-rose-950/10" : ""
                       }`}
                     >
-                      {/* 1. Date of Anomaly */}
                       <td className="py-3.5 px-4 font-mono font-bold text-amber-400">
                         {formatDateDisplay(err.sheetDate)}
                       </td>
-
-                      {/* 2. Brand & Size */}
                       <td className="py-3.5 px-4 font-semibold text-stone-100">
                         <div className="flex items-center gap-1.5">
                           <span>{formatBrandAndSize(err.brandName, err.size)}</span>
                         </div>
                       </td>
-
-                      {/* 3. Error Description */}
                       <td className="py-3.5 px-4 text-stone-300 font-sans leading-relaxed">
                         <div className="flex items-start gap-2">
                           <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                           <span>{err.description}</span>
                         </div>
                       </td>
-
-                      {/* 4. Status Badge */}
                       <td className="py-3.5 px-3 text-center">
                         {err.isResolved ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950/80 text-emerald-400 border border-emerald-800">
@@ -248,8 +249,6 @@ export default function ErrorsDashboardPage() {
                           </span>
                         )}
                       </td>
-
-                      {/* 5. Action Button: Open Sheet */}
                       <td className="py-3.5 px-4 text-right">
                         <Link
                           href={targetDeepLink}

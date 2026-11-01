@@ -50,3 +50,6 @@ You must use your `chrome-devtools-mcp` browser tools and backend inspection ski
 2. Actively inspect backend code files to ensure the logic matches the required edge cases.
 3. If ANY of these 8 edge cases fail, break, or are missing, YOU MUST FIX THE CODE to enforce the described intuition.
 4. Output a final, checklist-style "8 Edge Case Verification Report" detailing what you tested, what was broken, and how you fixed it.
+
+
+

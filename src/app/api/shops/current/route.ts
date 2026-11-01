@@ -66,6 +66,30 @@ export async function GET(
       }
     }
 
+    if (!shop && user.email && typeof db.user?.findUnique === "function") {
+      try {
+        const dbUser = await db.user.findUnique({
+          where: { email: user.email },
+        });
+        if (dbUser?.id) {
+          shop = await db.shop.findFirst({
+            where: {
+              OR: [{ userId: dbUser.id }, { ownerGoogleId: dbUser.id }],
+            },
+            select: {
+              id: true,
+              name: true,
+              area: true,
+              ownerGoogleId: true,
+              createdAt: true,
+            },
+          });
+        }
+      } catch {
+        // Ignore in mock DBs
+      }
+    }
+
     return Response.json({
       authenticated: true,
       shop: shop ?? null,

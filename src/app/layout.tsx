@@ -7,6 +7,10 @@ import { OnboardingModal } from "@/components/onboarding-modal";
 export const metadata: Metadata = {
   title: "Wine Shop Retail Ledger System",
   description: "High-integrity retail ledger platform for inventory, counter cash, and cloud sync.",
+  icons: {
+    icon: "/icon.svg",
+    shortcut: "/favicon.ico",
+  },
 };
 
 export default function RootLayout({

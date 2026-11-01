@@ -92,7 +92,7 @@ export function createMultipartBody(
  * Clean Drive API v3 client abstraction supporting:
  * - Dynamic folder provisioning (WineShopStock/Generated/[YYYY]/[MM] & WineShopStock/Invoices/[YYYY]/[MM])
  * - Folder ID caching on Shop
- * - Automatic HTTP 401 token refresh against Google token endpoint with persistence to Account table
+ * - Automatic HTTP 401 token refresh against Google token endpoint with persistence to Account or User table
  * - Error classification (401 Auth, 429 RateLimit, 5xx Server Error)
  */
 export class GoogleDriveClient {
@@ -123,7 +123,8 @@ export class GoogleDriveClient {
   }
 
   /**
-   * Looks up the NextAuth Account linked to the shop's ownerGoogleId or userId.
+   * Looks up the Google OAuth credentials linked to the shop's ownerGoogleId or userId.
+   * Supports both mock `db.account` (for unit tests) and Supabase `db.user` columns.
    */
   async getAccountForShop(shop: any, db: any) {
     if (!shop) {
@@ -148,26 +149,55 @@ export class GoogleDriveClient {
       );
     }
 
-    const account = await db.account.findFirst({
-      where: {
-        provider: "google",
-        OR: conditions,
-      },
-    });
+    if (db?.account && typeof db.account.findFirst === "function") {
+      const account = await db.account.findFirst({
+        where: {
+          provider: "google",
+          OR: conditions,
+        },
+      });
 
-    if (!account) {
-      throw new DriveAuthError(
-        `No NextAuth Google Account record found for shop owner (${shop.ownerGoogleId || shop.id}). Re-authentication required.`,
-        401
-      );
+      if (!account) {
+        throw new DriveAuthError(
+          `No NextAuth Google Account record found for shop owner (${shop.ownerGoogleId || shop.id}). Re-authentication required.`,
+          401
+        );
+      }
+
+      return account;
     }
 
-    return account;
+    // Fallback to User table when Account model is removed (Supabase migration)
+    if (db?.user && typeof db.user.findFirst === "function") {
+      const userConditions: Array<Record<string, any>> = [];
+      if (shop.userId) userConditions.push({ id: shop.userId });
+      if (shop.ownerGoogleId) userConditions.push({ googleSub: shop.ownerGoogleId });
+
+      const user = await db.user.findFirst({
+        where: { OR: userConditions },
+      });
+
+      if (user && (user.googleAccessToken || user.googleRefreshToken)) {
+        return {
+          id: user.id,
+          userId: user.id,
+          access_token: user.googleAccessToken,
+          refresh_token: user.googleRefreshToken,
+          expires_at: user.googleTokenExpiresAt,
+          _isUserRecord: true,
+        };
+      }
+    }
+
+    throw new DriveAuthError(
+      `No Google Account credentials found for shop owner (${shop.ownerGoogleId || shop.id}). Re-authentication required.`,
+      401
+    );
   }
 
   /**
    * Refreshes the OAuth access_token using the stored refresh_token,
-   * updates the Account table, and returns the fresh access token.
+   * updates the Account or User table, and returns the fresh access token.
    */
   async refreshAccessToken(shop: any, db: any): Promise<string> {
     const account = await this.getAccountForShop(shop, db);
@@ -217,15 +247,26 @@ export class GoogleDriveClient {
       typeof data.expires_in === "number" ? data.expires_in : 3600;
     const expiresAt = Math.floor(Date.now() / 1000) + expiresIn;
 
-    // Persist fresh tokens back to Account
-    await db.account.update({
-      where: { id: account.id },
-      data: {
-        access_token: newAccessToken,
-        expires_at: expiresAt,
-        ...(data.refresh_token ? { refresh_token: data.refresh_token } : {}),
-      },
-    });
+    // Persist fresh tokens back to Account or User
+    if (account._isUserRecord && db?.user?.update) {
+      await db.user.update({
+        where: { id: account.id },
+        data: {
+          googleAccessToken: newAccessToken,
+          googleTokenExpiresAt: expiresAt,
+          ...(data.refresh_token ? { googleRefreshToken: data.refresh_token } : {}),
+        },
+      });
+    } else if (db?.account?.update) {
+      await db.account.update({
+        where: { id: account.id },
+        data: {
+          access_token: newAccessToken,
+          expires_at: expiresAt,
+          ...(data.refresh_token ? { refresh_token: data.refresh_token } : {}),
+        },
+      });
+    }
 
     account.access_token = newAccessToken;
     account.expires_at = expiresAt;
@@ -373,7 +414,7 @@ export class GoogleDriveClient {
       parentId === "root"
         ? "'root' in parents"
         : `'${parentId}' in parents`;
-    const q = `name = '${escaped}' and ${parentQuery} and mimeType = 'application/vnd.google.apps.folder' and trashed = false`;
+    const q = `name = '${escaped}' and ${parentQuery} and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
     const url = `${this.driveApiUrl}/files?q=${encodeURIComponent(
       q
     )}&fields=files(id, name, mimeType)&pageSize=1`;
@@ -405,7 +446,7 @@ export class GoogleDriveClient {
     const url = `${this.driveApiUrl}/files?fields=id,name`;
     const body: Record<string, any> = {
       name,
-      mimeType: "application/vnd.google.apps.folder",
+      mimeType: "application/vnd.google-apps.folder",
     };
     if (parentId) {
       body.parents = [parentId];

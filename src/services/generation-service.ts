@@ -307,7 +307,7 @@ export async function generateOrGetSheet(
     };
   });
 
-  // 5. Atomic database creation
+  // 5. Atomic database creation (using batched createMany when supported by client)
   const executeCreate = async (client: any) => {
     const createdSheet = await client.dailySheet.create({
       data: {
@@ -321,15 +321,43 @@ export async function generateOrGetSheet(
       },
     });
 
-    const createdItems: any[] = [];
-    for (const itemData of itemsToCreate) {
-      const createdItem = await client.sheetItem.create({
-        data: {
+    let createdItems: any[] = [];
+    if (
+      itemsToCreate.length > 0 &&
+      typeof client.sheetItem?.createMany === "function"
+    ) {
+      await client.sheetItem.createMany({
+        data: itemsToCreate.map((itemData: any) => ({
           sheetId: createdSheet.id,
           ...itemData,
-        },
+        })),
+        skipDuplicates: true,
       });
-      createdItems.push(createdItem);
+
+      const fetchedItems = await client.sheetItem.findMany({
+        where: { sheetId: createdSheet.id },
+      });
+
+      const orderByBrandId = new Map<string, number>();
+      itemsToCreate.forEach((item: any, idx: number) => {
+        orderByBrandId.set(item.brandId, idx);
+      });
+
+      createdItems = fetchedItems.sort(
+        (a: any, b: any) =>
+          (orderByBrandId.get(a.brandId) ?? 999999) -
+          (orderByBrandId.get(b.brandId) ?? 999999)
+      );
+    } else {
+      for (const itemData of itemsToCreate) {
+        const createdItem = await client.sheetItem.create({
+          data: {
+            sheetId: createdSheet.id,
+            ...itemData,
+          },
+        });
+        createdItems.push(createdItem);
+      }
     }
 
     createdSheet.items = createdItems;

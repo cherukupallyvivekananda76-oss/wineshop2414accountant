@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { useSession } from "next-auth/react";
+import { useAuth, useSession } from "@/components/providers";
 import {
   Store,
   MapPin,
@@ -10,6 +10,7 @@ import {
   AlertCircle,
   Loader2,
   CheckCircle2,
+  LogOut,
 } from "lucide-react";
 
 interface OnboardingModalProps {
@@ -23,43 +24,22 @@ export function OnboardingModal({
   onSuccess,
   onClose,
 }: OnboardingModalProps) {
-  const { data: session, status, update } = useSession();
+  const { update } = useSession();
+  const { signOut } = useAuth();
   const [isOpen, setIsOpen] = useState(forceOpen);
   const [shopName, setShopName] = useState("");
   const [area, setArea] = useState("");
+  const [licenseNumber, setLicenseNumber] = useState("");
+  const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(false);
-  const [checkingStatus, setCheckingStatus] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successData, setSuccessData] = useState<any | null>(null);
 
-  // Auto-prompt modal if user is authenticated and has no shop record
+  // Dedicated /onboarding page handles first-time onboarding redirect;
+  // modal only opens when explicitly forced open via props.
   useEffect(() => {
-    if (forceOpen) {
-      setIsOpen(true);
-      return;
-    }
-
-    if (status === "authenticated" && session?.user) {
-      const existingShopId = (session.user as any).shopId;
-      if (!existingShopId) {
-        // Query /api/shops/current to check if onboarding is needed
-        setCheckingStatus(true);
-        fetch("/api/shops/current")
-          .then((res) => res.json())
-          .then((data) => {
-            if (data?.needsOnboarding) {
-              setIsOpen(true);
-            }
-          })
-          .catch(() => {
-            // If offline or network error, ignore
-          })
-          .finally(() => {
-            setCheckingStatus(false);
-          });
-      }
-    }
-  }, [status, session, forceOpen]);
+    setIsOpen(Boolean(forceOpen));
+  }, [forceOpen]);
 
   if (!isOpen) {
     return null;
@@ -91,13 +71,17 @@ export function OnboardingModal({
         body: JSON.stringify({
           name: trimmedName,
           area: trimmedArea,
+          licenseNumber: licenseNumber.trim(),
+          phone: phone.trim(),
         }),
       });
 
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.error || "Failed to onboard shop. Please try again.");
+        throw new Error(
+          data.error || "Failed to onboard shop. Please try again."
+        );
       }
 
       setSuccessData(data);
@@ -105,31 +89,41 @@ export function OnboardingModal({
         onSuccess(data.shop);
       }
 
-      // Refresh session token so shopId is recognized globally
       if (update) {
         await update();
       }
 
-      // Brief delay to allow viewing success confirmation before closing or reloading
       setTimeout(() => {
         setIsOpen(false);
-        window.location.reload();
-      }, 1500);
+      }, 1000);
     } catch (err: any) {
-      setError(err.message || "An unexpected error occurred during onboarding.");
+      setError(
+        err.message || "An unexpected error occurred during onboarding."
+      );
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+    <div className="fixed inset-x-0 top-16 bottom-0 z-40 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
       <div className="bg-stone-900 border border-stone-800 rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden">
         {/* Header Banner */}
         <div className="bg-gradient-to-r from-amber-900/60 via-amber-800/40 to-stone-900 p-6 border-b border-stone-800">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-500/10 border border-amber-500/30 rounded-full text-amber-400 text-xs font-semibold mb-3">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>First-Time Shop Setup</span>
+          <div className="flex items-center justify-between mb-3">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-500/10 border border-amber-500/30 rounded-full text-amber-400 text-xs font-semibold">
+              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              <span>First-Time Shop Setup</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => signOut()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-stone-800/80 hover:bg-stone-700 text-stone-300 hover:text-rose-400 border border-stone-700 rounded-lg text-xs font-medium transition"
+              title="Sign Out / Switch Account"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
+            </button>
           </div>
           <h2 className="text-xl font-bold text-stone-100 flex items-center gap-2">
             <Store className="w-5 h-5 text-amber-500" />
@@ -137,7 +131,8 @@ export function OnboardingModal({
           </h2>
           <p className="text-xs text-stone-400 mt-1 leading-relaxed">
             Configure your shop profile to initialize your daily retail ledger.
-            Your shop will automatically be provisioned with standard retail brands and SKU variants.
+            Your shop will automatically be provisioned with standard retail
+            brands and SKU variants.
           </p>
         </div>
 
@@ -152,16 +147,14 @@ export function OnboardingModal({
                 Shop Successfully Created!
               </h3>
               <p className="text-xs text-stone-400 mt-1">
-                "{successData.shop.name}" ({successData.shop.area}) initialized with{" "}
+                &quot;{successData.shop.name}&quot; ({successData.shop.area})
+                initialized with{" "}
                 <span className="text-emerald-400 font-semibold">
                   {successData.seededBrands} catalog SKUs
                 </span>
                 .
               </p>
             </div>
-            <p className="text-[11px] text-stone-500">
-              Reloading your active counter dashboard...
-            </p>
           </div>
         ) : (
           /* Onboarding Form */
@@ -192,14 +185,12 @@ export function OnboardingModal({
                     required
                   />
                 </div>
-                <p className="text-[11px] text-stone-500 mt-1">
-                  The commercial name printed on depot challans and excise reports.
-                </p>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-stone-300 uppercase tracking-wider mb-1.5">
-                  Area / Counter Location <span className="text-amber-500">*</span>
+                  Area / Counter Location{" "}
+                  <span className="text-amber-500">*</span>
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-stone-500">
@@ -215,22 +206,37 @@ export function OnboardingModal({
                     required
                   />
                 </div>
-                <p className="text-[11px] text-stone-500 mt-1">
-                  Locality or retail counter designation for tenant segregation.
-                </p>
               </div>
-            </div>
 
-            {/* Catalog Seed Callout */}
-            <div className="p-3 bg-stone-950/60 border border-stone-800/80 rounded-lg text-xs space-y-1">
-              <div className="flex items-center gap-1.5 text-stone-300 font-semibold text-[11px]">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Automatic Catalog Provisioning</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-300 uppercase tracking-wider mb-1.5">
+                    License Number
+                  </label>
+                  <input
+                    type="text"
+                    value={licenseNumber}
+                    onChange={(e) => setLicenseNumber(e.target.value)}
+                    placeholder="e.g., FL-II/2026/0482"
+                    disabled={loading}
+                    className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-lg text-sm text-stone-100 placeholder-stone-600 focus:outline-none focus:border-amber-500 transition"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-300 uppercase tracking-wider mb-1.5">
+                    Phone Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="e.g., +91 98765 43210"
+                    disabled={loading}
+                    className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-lg text-sm text-stone-100 placeholder-stone-600 focus:outline-none focus:border-amber-500 transition"
+                  />
+                </div>
               </div>
-              <p className="text-stone-400 text-[11px] leading-relaxed">
-                Upon creation, your shop will be pre-loaded with the 38 canonical liquor and beer brands
-                (89 SKUs) with standard case pack multipliers (Q: 12, P: 24, N: 48, D: 96, L: 12, Beer: 12).
-              </p>
             </div>
 
             {/* Form Actions */}

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
+import { useSession } from "@/components/providers";
 import {
   ArrowLeft,
   Layers,
@@ -20,7 +20,6 @@ import {
   SEED_BRANDS,
   getDefaultPackMultiplier,
   SIZE_DESCRIPTIONS,
-  VALID_SIZE_CODES,
 } from "@/lib/constants";
 
 interface BrandItem {
@@ -53,7 +52,7 @@ export default function CatalogPage() {
 
   const shopName = tenantShop?.name || (session?.user as any)?.shopName;
   const shopArea = tenantShop?.area || (session?.user as any)?.shopArea;
-  const isAuthenticated = status === "authenticated";
+  const lastFetchedStatusRef = useRef<string | null>(null);
 
   // Build fallback standard seed items if offline or unauthenticated
   const standardSeedBrands: BrandItem[] = useMemo(() => {
@@ -100,13 +99,16 @@ export default function CatalogPage() {
   };
 
   useEffect(() => {
+    if (status === "loading") return;
+    const key = `${status}:${(session?.user as any)?.shopId || ""}`;
+    if (lastFetchedStatusRef.current === key) return;
+    lastFetchedStatusRef.current = key;
     fetchBrands();
-  }, [status]);
+  }, [status, session?.user]);
 
   // Handle size code change with automatic default pack multiplier assignment
   const handleSizeChange = (newSize: string) => {
     setSizeCode(newSize);
-    // Automatic default pack multiplier based on selected size code
     const defaultMultiplier = getDefaultPackMultiplier(newSize);
     setPackMultiplier(defaultMultiplier);
   };
@@ -154,7 +156,6 @@ export default function CatalogPage() {
       }
 
       setAddSuccess(`Brand "${trimmedName}" added successfully.`);
-      // Insert new brand into current list and re-sort
       setBrands((prev) => {
         const updated = [...prev, data.brand];
         return updated.sort(
@@ -164,7 +165,6 @@ export default function CatalogPage() {
         );
       });
 
-      // Reset form
       setBrandName("");
       setSizeCode("Q");
       setPackMultiplier(12);
@@ -186,17 +186,18 @@ export default function CatalogPage() {
     const query = searchQuery.trim().toLowerCase();
 
     return brands.filter((item) => {
-      // 1. Size filter
       if (selectedSizeFilter !== "ALL") {
         if (selectedSizeFilter === "BEER" && item.size !== "") return false;
-        if (selectedSizeFilter !== "BEER" && item.size !== selectedSizeFilter) return false;
+        if (selectedSizeFilter !== "BEER" && item.size !== selectedSizeFilter)
+          return false;
       }
 
-      // 2. Search query filter
       if (!query) return true;
 
       const nameMatches = item.name.toLowerCase().includes(query);
-      const aliasMatches = item.aliases.some((a) => a.toLowerCase().includes(query));
+      const aliasMatches = item.aliases.some((a) =>
+        a.toLowerCase().includes(query)
+      );
 
       return nameMatches || aliasMatches;
     });
@@ -255,7 +256,6 @@ export default function CatalogPage() {
 
       {/* Search and Filters Bar */}
       <div className="bg-stone-900 border border-stone-800 rounded-xl p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-        {/* Search Input */}
         <div className="relative flex-1">
           <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-stone-500">
             <Search className="w-4 h-4" />
@@ -277,7 +277,6 @@ export default function CatalogPage() {
           )}
         </div>
 
-        {/* Size Filter Dropdown */}
         <div className="flex items-center gap-2">
           <Filter className="w-3.5 h-3.5 text-stone-400 shrink-0" />
           <select
@@ -310,21 +309,27 @@ export default function CatalogPage() {
                 <th className="py-3 px-4 font-semibold">Brand Name</th>
                 <th className="py-3 px-4 font-semibold w-28">Size Code</th>
                 <th className="py-3 px-4 font-semibold">Volume / Variant</th>
-                <th className="py-3 px-4 font-semibold text-right w-36">Pack Multiplier</th>
-                <th className="py-3 px-4 font-semibold">Excise Challan Aliases</th>
+                <th className="py-3 px-4 font-semibold text-right w-36">
+                  Pack Multiplier
+                </th>
+                <th className="py-3 px-4 font-semibold">
+                  Excise Challan Aliases
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-800/60 font-mono">
               {filteredBrands.length > 0 ? (
                 filteredBrands.map((item, index) => (
-                  <tr key={item.id ?? `${item.name}-${item.size}-${index}`} className="hover:bg-stone-800/40 transition">
+                  <tr
+                    key={item.id ?? `${item.name}-${item.size}-${index}`}
+                    className="hover:bg-stone-800/40 transition"
+                  >
                     <td className="py-2.5 px-4 text-stone-500">
                       {item.displayOrder ?? index + 1}
                     </td>
                     <td className="py-2.5 px-4 font-sans font-medium text-stone-200">
                       {item.name}
                     </td>
-                    {/* Size Code Column: Clean blank cell rendering when size === "" (never render null or undefined) */}
                     <td className="py-2.5 px-4 min-h-[32px]">
                       {item.size ? (
                         <span className="px-2 py-0.5 rounded bg-stone-800 text-amber-400 font-bold border border-stone-700">
@@ -358,10 +363,16 @@ export default function CatalogPage() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-stone-500 font-sans">
-                    <p className="text-sm">No brand SKUs match your search criteria.</p>
+                  <td
+                    colSpan={6}
+                    className="py-12 text-center text-stone-500 font-sans"
+                  >
+                    <p className="text-sm">
+                      No brand SKUs match your search criteria.
+                    </p>
                     <p className="text-xs text-stone-600 mt-1">
-                      Try clearing your search query or clicking "+ Add Brand" to create a new SKU.
+                      Try clearing your search query or clicking &quot;+ Add
+                      Brand&quot; to create a new SKU.
                     </p>
                   </td>
                 </tr>
@@ -375,11 +386,12 @@ export default function CatalogPage() {
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-stone-900 border border-stone-800 rounded-2xl shadow-2xl max-w-md w-full overflow-hidden">
-            {/* Modal Header */}
             <div className="flex items-center justify-between p-5 border-b border-stone-800 bg-stone-950/60">
               <div className="flex items-center gap-2">
                 <Plus className="w-5 h-5 text-amber-500" />
-                <h3 className="font-bold text-stone-100 text-base">Add Brand SKU</h3>
+                <h3 className="font-bold text-stone-100 text-base">
+                  Add Brand SKU
+                </h3>
               </div>
               <button
                 onClick={() => setIsAddModalOpen(false)}
@@ -389,7 +401,6 @@ export default function CatalogPage() {
               </button>
             </div>
 
-            {/* Modal Form */}
             <form onSubmit={handleAddBrandSubmit} className="p-5 space-y-4">
               {addError && (
                 <div className="flex items-start gap-2 p-3 rounded-lg bg-rose-950/60 border border-rose-800/80 text-rose-300 text-xs">
@@ -405,7 +416,6 @@ export default function CatalogPage() {
                 </div>
               )}
 
-              {/* Brand Name Input */}
               <div>
                 <label className="block text-xs font-semibold text-stone-300 uppercase tracking-wider mb-1">
                   Brand Name <span className="text-amber-500">*</span>
@@ -420,10 +430,10 @@ export default function CatalogPage() {
                 />
               </div>
 
-              {/* Size Code Dropdown */}
               <div>
                 <label className="block text-xs font-semibold text-stone-300 uppercase tracking-wider mb-1">
-                  Size Code &amp; Variant <span className="text-amber-500">*</span>
+                  Size Code &amp; Variant{" "}
+                  <span className="text-amber-500">*</span>
                 </label>
                 <select
                   value={sizeCode}
@@ -437,31 +447,26 @@ export default function CatalogPage() {
                   <option value="L">L - Litre (1000ml)</option>
                   <option value="">(Blank) - Beer (650ml)</option>
                 </select>
-                <p className="text-[11px] text-stone-500 mt-1">
-                  Selecting a size automatically sets the default bottles per wholesale case.
-                </p>
               </div>
 
-              {/* Pack Multiplier (Bottles per Case) */}
               <div>
                 <label className="block text-xs font-semibold text-stone-300 uppercase tracking-wider mb-1">
-                  Pack Multiplier (Bottles / Case) <span className="text-amber-500">*</span>
+                  Pack Multiplier (Bottles / Case){" "}
+                  <span className="text-amber-500">*</span>
                 </label>
                 <input
                   type="number"
                   min="1"
                   step="1"
                   value={packMultiplier}
-                  onChange={(e) => setPackMultiplier(parseInt(e.target.value, 10) || 0)}
+                  onChange={(e) =>
+                    setPackMultiplier(parseInt(e.target.value, 10) || 0)
+                  }
                   className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-lg text-xs text-stone-100 focus:outline-none focus:border-amber-500 transition"
                   required
                 />
-                <p className="text-[11px] text-stone-500 mt-1">
-                  Auto-mapped: Q: 12, P: 24, N: 48, D: 96, L: 12, Beer: 12. Adjust if wholesale packaging differs.
-                </p>
               </div>
 
-              {/* Aliases Input */}
               <div>
                 <label className="block text-xs font-semibold text-stone-300 uppercase tracking-wider mb-1">
                   Excise / Depot Challan Aliases
@@ -473,12 +478,8 @@ export default function CatalogPage() {
                   placeholder="e.g., SIMBA, SIMBA BEER, SWB (comma-separated)"
                   className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-lg text-xs text-stone-100 placeholder-stone-600 focus:outline-none focus:border-amber-500 transition"
                 />
-                <p className="text-[11px] text-stone-500 mt-1">
-                  Alternative spellings or abbreviations matched in depot delivery challan PDFs.
-                </p>
               </div>
 
-              {/* Form Buttons */}
               <div className="pt-3 flex items-center justify-end gap-3 border-t border-stone-800">
                 <button
                   type="button"

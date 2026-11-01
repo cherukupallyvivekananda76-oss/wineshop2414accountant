@@ -135,6 +135,18 @@ export async function POST(
       prismaClient: db,
     });
 
+    // In live mode, trigger background Google Drive outbox sync immediately
+    if (!prismaClient) {
+      void (async () => {
+        try {
+          const { processSyncJobs } = await import("../../../../../workers/drive-sync-worker.ts");
+          await processSyncJobs({ shopId: tenant.shopId, prismaClient: db });
+        } catch {
+          // Non-blocking background sync
+        }
+      })();
+    }
+
     return Response.json(
       {
         success: true,

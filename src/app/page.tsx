@@ -1,9 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef, Suspense } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useSession } from "@/components/providers";
 import {
   Calendar,
   ChevronLeft,
@@ -13,8 +12,6 @@ import {
   CheckCircle2,
   AlertCircle,
   FileSpreadsheet,
-  Layers,
-  Store,
   RotateCcw,
 } from "lucide-react";
 
@@ -24,7 +21,7 @@ import {
   formatDateDisplay,
   shiftISODate,
 } from "@/lib/date";
-import { SEED_BRANDS, getDefaultPackMultiplier } from "@/lib/constants";
+import { SEED_BRANDS } from "@/lib/constants";
 import {
   GridRowState,
   computeGridRow,
@@ -99,7 +96,7 @@ function DailySheetContent() {
     if (urlDate && isValidISODate(urlDate) && urlDate !== sheetDate) {
       setSheetDate(urlDate);
     }
-  }, [urlDate]);
+  }, [urlDate, sheetDate]);
 
   // Sheet data & grid state
   const [serverSheet, setServerSheet] = useState<ServerDailySheet | null>(null);
@@ -121,6 +118,48 @@ function DailySheetContent() {
   // Debounced auto-save timer ref
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isInitialLoadRef = useRef<boolean>(true);
+  const lastFetchedDateRef = useRef<string | null>(null);
+  const dateInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openDatePicker = useCallback(() => {
+    const input = dateInputRef.current;
+    if (!input) return;
+    if (typeof (input as any).showPicker === "function") {
+      try {
+        (input as any).showPicker();
+        return;
+      } catch {
+        // Fallback if showPicker throws
+      }
+    }
+    input.focus();
+    input.click();
+  }, []);
+
+  // Clean up any stale demo-shop or hardcoded 250 rate drafts from localStorage on mount
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+        if (!key || !key.startsWith("wineshop_draft_")) continue;
+        if (key.includes("demo-shop")) {
+          keysToRemove.push(key);
+          continue;
+        }
+        const raw = window.localStorage.getItem(key);
+        if (raw && raw.includes('"rate":250')) {
+          keysToRemove.push(key);
+        }
+      }
+      for (const k of keysToRemove) {
+        window.localStorage.removeItem(k);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
 
   /**
    * Generates a baseline fallback demo sheet if offline or before onboarding
@@ -141,7 +180,7 @@ function DailySheetContent() {
             totalStock: 0,
             cbStock: 0,
             sales: 0,
-            rate: 250,
+            rate: 0,
             amount: 0,
             displayOrder: counter++,
           });
@@ -192,6 +231,8 @@ function DailySheetContent() {
     []
   );
 
+  const hasOnboardedShop = Boolean((session?.user as any)?.shopId);
+
   /**
    * Loads or generates the daily sheet for the active date
    */
@@ -209,17 +250,19 @@ function DailySheetContent() {
       try {
         let fetchedSheet: ServerDailySheet | null = null;
 
-        // Try POST /api/sheets/generate (idempotent: returns existing sheet or generates new one)
-        const res = await fetch("/api/sheets/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sheetDate: targetDate }),
-        });
+        // Only call server API when authenticated with an onboarded shop
+        if (authStatus === "authenticated" && hasOnboardedShop) {
+          const res = await fetch("/api/sheets/generate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sheetDate: targetDate }),
+          });
 
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.sheet) {
-            fetchedSheet = data.sheet;
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.sheet) {
+              fetchedSheet = data.sheet;
+            }
           }
         }
 
@@ -229,9 +272,10 @@ function DailySheetContent() {
         }
 
         setServerSheet(fetchedSheet);
+        const resolvedShopId = fetchedSheet.shopId || shopId;
 
         // Check for local draft backup in localStorage under wineshop_draft_${shopId}_${sheetDate}
-        const existingDraft = getDraftFromStorage(shopId, targetDate);
+        const existingDraft = getDraftFromStorage(resolvedShopId, targetDate);
 
         if (
           existingDraft &&
@@ -244,7 +288,7 @@ function DailySheetContent() {
           // Load fresh server state
           initializeGridState(fetchedSheet, null);
         }
-      } catch (err: any) {
+      } catch {
         // Fallback for offline mode
         const fallback = createFallbackDemoSheet(targetDate);
         setServerSheet(fallback);
@@ -262,13 +306,21 @@ function DailySheetContent() {
         }, 100);
       }
     },
-    [shopId, createFallbackDemoSheet, initializeGridState]
+    [authStatus, hasOnboardedShop, createFallbackDemoSheet, initializeGridState, shopId]
   );
 
-  // Load sheet whenever date changes or session changes
+  // Deduplicated load sheet effect: fires once per (authStatus, shopId, sheetDate) change
   useEffect(() => {
+    if (authStatus === "loading") {
+      return;
+    }
+    const fetchKey = `${authStatus}:${shopId}:${sheetDate}`;
+    if (lastFetchedDateRef.current === fetchKey) {
+      return;
+    }
+    lastFetchedDateRef.current = fetchKey;
     loadSheetForDate(sheetDate);
-  }, [sheetDate, shopId, loadSheetForDate]);
+  }, [authStatus, shopId, sheetDate, loadSheetForDate]);
 
   /**
    * Debounce and auto-save grid edits to browser localStorage under wineshop_draft_${shopId}_${sheetDate}
@@ -421,7 +473,6 @@ function DailySheetContent() {
       });
 
       if (res.status === 409) {
-        // Concurrency conflict rule:
         setConcurrencyError(
           "This sheet was modified on another device. Please refresh to load the latest data before saving."
         );
@@ -514,14 +565,34 @@ function DailySheetContent() {
                 <ChevronLeft className="w-4 h-4" />
               </button>
 
-              <div className="flex items-center gap-1 px-2">
-                <Calendar className="w-3.5 h-3.5 text-stone-400" />
+              <div
+                onClick={openDatePicker}
+                title="Click to select date from calendar"
+                className="flex items-center gap-1 px-2 cursor-pointer hover:bg-stone-900 rounded py-0.5 transition"
+              >
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openDatePicker();
+                  }}
+                  aria-label="Open Date Picker"
+                  className="p-0.5 text-stone-400 hover:text-amber-400 transition cursor-pointer"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                </button>
                 <input
+                  ref={dateInputRef}
                   type="date"
                   value={sheetDate}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openDatePicker();
+                  }}
                   onChange={(e) => {
                     if (e.target.value) setSheetDate(e.target.value);
                   }}
+                  aria-label="Sheet Date"
                   className="bg-transparent text-xs text-stone-200 font-mono focus:outline-none cursor-pointer"
                 />
               </div>
@@ -683,4 +754,3 @@ export default function DailySheetPage() {
     </Suspense>
   );
 }
-

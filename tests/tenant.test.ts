@@ -259,3 +259,54 @@ test("requireTenantContext: strictly rejects spoofed session shopId belonging to
     }
   );
 });
+
+test("GET /api/shops/current: returns needsOnboarding: true for first-time Google user without falling back to demo shop", async () => {
+  const { GET: handleCurrentShop } = await import(
+    "../src/app/api/shops/current/route.ts"
+  );
+
+  const mockDb = {
+    shop: {
+      findFirst: async ({ where }: any) => {
+        // Demo shop exists in DB, but does NOT match fresh Google user's credentials
+        if (
+          where?.OR?.some(
+            (c: any) => c.ownerGoogleId === "demo-owner-google-sub-001"
+          )
+        ) {
+          return {
+            id: "demo-shop-id",
+            name: "Jai Bhavani Wines",
+            area: "Nawabpet",
+            ownerGoogleId: "demo-owner-google-sub-001",
+          };
+        }
+        return null;
+      },
+    },
+  };
+
+  const firstTimeGoogleSession = {
+    user: {
+      id: "new-google-user-id",
+      googleSub: "new-google-sub-999",
+      name: "New Google Shop Owner",
+      email: "newowner@gmail.com",
+    },
+  };
+
+  const req = new Request("http://localhost:3000/api/shops/current", {
+    method: "GET",
+  });
+  const res = await handleCurrentShop(req, {
+    session: firstTimeGoogleSession,
+    prismaClient: mockDb,
+  });
+
+  assert.strictEqual(res.status, 200);
+  const body = await res.json();
+  assert.strictEqual(body.authenticated, true);
+  assert.strictEqual(body.needsOnboarding, true);
+  assert.strictEqual(body.shop, null);
+});
+

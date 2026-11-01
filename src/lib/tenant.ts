@@ -1,6 +1,6 @@
 // ==========================================
 // Tenant Isolation & Authentication Context Helper
-// Wine Shop Retail Ledger System
+// Wine Shop Retail Ledger System (Supabase Auth)
 // ==========================================
 
 export class TenantError extends Error {
@@ -22,12 +22,16 @@ export interface TenantUser {
   name?: string | null;
   image?: string | null;
   shopId?: string;
+  shopName?: string;
+  shopArea?: string;
 }
 
 export interface TenantShop {
   id: string;
   name: string;
   area: string;
+  licenseNumber?: string | null;
+  phone?: string | null;
   ownerGoogleId: string;
   userId?: string | null;
   gdriveRootFolderId?: string | null;
@@ -41,24 +45,6 @@ export interface TenantContext {
   shopId: string;
   shop: TenantShop;
   user: TenantUser;
-}
-
-/**
- * Resolves the authenticated session.
- * Accepts an explicit session (for unit testing & dependency injection)
- * or dynamically loads NextAuth's getServerSession(authOptions).
- */
-export async function resolveSession(sessionOverride?: any) {
-  if (sessionOverride !== undefined) {
-    return sessionOverride;
-  }
-  try {
-    const { getServerSession } = await import("next-auth/next");
-    const { authOptions } = await import("./auth.ts");
-    return await getServerSession(authOptions);
-  } catch {
-    return null;
-  }
 }
 
 let cachedPrisma: any = null;
@@ -83,6 +69,54 @@ export async function resolvePrismaClient(clientOverride?: any) {
     const { PrismaClient } = await import("@prisma/client");
     cachedPrisma = new PrismaClient();
     return cachedPrisma;
+  }
+}
+
+/**
+ * Resolves the authenticated session.
+ * Accepts an explicit session (for unit testing & dependency injection)
+ * or dynamically loads the Supabase SSR server client in Next.js App Router.
+ */
+export async function resolveSession(sessionOverride?: any) {
+  if (sessionOverride !== undefined) {
+    return sessionOverride;
+  }
+  try {
+    // Verify we are inside a live Next.js HTTP request context (throws in node:test)
+    const { headers } = await import("next/headers");
+    await headers();
+
+    const { createClient } = await import("./supabase/server.ts");
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
+
+    if (error || !user) {
+      return null;
+    }
+
+    const displayName =
+      (user.user_metadata?.full_name as string | undefined) ||
+      (user.user_metadata?.name as string | undefined) ||
+      user.email?.split("@")[0] ||
+      "Counter Operator";
+
+    const googleSub =
+      (user.user_metadata?.googleSub as string | undefined) || user.id;
+
+    return {
+      user: {
+        id: user.id,
+        googleSub,
+        email: user.email ?? null,
+        name: displayName,
+        image: (user.user_metadata?.avatar_url as string | undefined) ?? null,
+      },
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -148,6 +182,24 @@ export async function requireTenantContext(options?: {
     });
   }
 
+  // Also check by user email if available in live DB
+  if (!shop && user.email && typeof db.user?.findUnique === "function") {
+    try {
+      const dbUser = await db.user.findUnique({
+        where: { email: user.email },
+      });
+      if (dbUser?.id) {
+        shop = await db.shop.findFirst({
+          where: {
+            OR: [{ userId: dbUser.id }, { ownerGoogleId: dbUser.id }],
+          },
+        });
+      }
+    } catch {
+      // Ignore in mock DBs
+    }
+  }
+
   if (!shop) {
     throw new TenantError(
       "No shop found for authenticated user. First-time onboarding required.",
@@ -159,7 +211,12 @@ export async function requireTenantContext(options?: {
   return {
     shopId: shop.id,
     shop,
-    user,
+    user: {
+      ...user,
+      shopId: shop.id,
+      shopName: shop.name,
+      shopArea: shop.area,
+    },
   };
 }
 

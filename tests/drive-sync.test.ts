@@ -2053,3 +2053,66 @@ test("Worker: recovers stale PROCESSING jobs that exceeded timeout", async () =>
   assert.strictEqual(outcome.status, "COMPLETED");
 });
 
+test("GoogleDriveClient: uses official application/vnd.google-apps.folder MIME type for findFolder and createFolder", async () => {
+  const db = createMockPrisma();
+  const shop = await db.shop.create({
+    data: {
+      id: "shop-mime",
+      ownerGoogleId: "google-mime",
+      name: "Mime Test Wines",
+      area: "Test Area",
+    },
+  });
+  await db.account.create({
+    data: {
+      id: "acc-mime",
+      provider: "google",
+      providerAccountId: "google-mime",
+      access_token: "token",
+      refresh_token: "refresh",
+    },
+  });
+
+  const searchQueries: string[] = [];
+  const createBodies: any[] = [];
+
+  const client = new GoogleDriveClient({
+    fetchFn: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === "string" ? input : input.toString();
+      if (init?.method === "GET" && urlStr.includes("/drive/v3/files")) {
+        const u = new URL(urlStr);
+        searchQueries.push(u.searchParams.get("q") || "");
+        return new Response(JSON.stringify({ files: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (init?.method === "POST" && urlStr.includes("/drive/v3/files")) {
+        const parsed = JSON.parse(String(init.body || "{}"));
+        createBodies.push(parsed);
+        return new Response(
+          JSON.stringify({ id: `folder-${parsed.name}`, name: parsed.name }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+
+  await client.provisionHierarchy(shop, db);
+
+  assert.strictEqual(searchQueries.length, 3);
+  for (const q of searchQueries) {
+    assert.ok(
+      q.includes("mimeType = 'application/vnd.google-apps.folder'"),
+      `Expected hyphenated google-apps.folder in query, got: ${q}`
+    );
+  }
+
+  assert.strictEqual(createBodies.length, 3);
+  for (const body of createBodies) {
+    assert.strictEqual(body.mimeType, "application/vnd.google-apps.folder");
+  }
+});
+
+

@@ -20,11 +20,11 @@ test("Prisma Schema: contains all models and required fields", () => {
   assert.match(schemaContent, /model\s+SystemError\s+\{/);
   assert.match(schemaContent, /model\s+SyncJob\s+\{/);
 
-  // NextAuth models
-  assert.match(schemaContent, /model\s+Account\s+\{/);
-  assert.match(schemaContent, /model\s+Session\s+\{/);
+  // Core user & shop models (NextAuth Account/Session/VerificationToken removed for Supabase Auth)
   assert.match(schemaContent, /model\s+User\s+\{/);
-  assert.match(schemaContent, /model\s+VerificationToken\s+\{/);
+  assert.doesNotMatch(schemaContent, /model\s+Account\s+\{/);
+  assert.doesNotMatch(schemaContent, /model\s+Session\s+\{/);
+  assert.doesNotMatch(schemaContent, /model\s+VerificationToken\s+\{/);
 
   // Critical architectural invariants
   assert.match(schemaContent, /ownerGoogleId\s+String\s+@unique/);

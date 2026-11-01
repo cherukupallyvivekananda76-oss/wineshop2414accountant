@@ -1079,3 +1079,53 @@ test("Sequential Carry-Over: resolves prior item by (name, size) fallback if bra
   assert.strictEqual(item.rate, 260, "Must carry over Rate (260) via (name, size) fallback");
 });
 
+test("generateOrGetSheet: uses batched sheetItem.createMany when supported and preserves catalog displayOrder", async () => {
+  const db = createMockPrisma();
+  let createManyCalls = 0;
+  let singleCreateCalls = 0;
+
+  const origCreate = db.sheetItem.create;
+  db.sheetItem.create = async (args: any) => {
+    singleCreateCalls++;
+    return origCreate(args);
+  };
+  db.sheetItem.createMany = async ({ data }: any) => {
+    createManyCalls++;
+    for (const row of data) {
+      await origCreate({ data: row });
+    }
+    return { count: data.length };
+  };
+
+  const shop = await db.shop.create({
+    data: { name: "Batched CreateMany Shop", area: "Main", ownerGoogleId: "sub-batch" },
+  });
+
+  await db.brand.create({
+    data: { shopId: shop.id, name: "Royal Challenge", size: "Q", packMultiplier: 12, displayOrder: 1 },
+  });
+  await db.brand.create({
+    data: { shopId: shop.id, name: "Imperial Blue", size: "P", packMultiplier: 24, displayOrder: 2 },
+  });
+  await db.brand.create({
+    data: { shopId: shop.id, name: "Kingfisher Strong", size: "", packMultiplier: 12, displayOrder: 3 },
+  });
+
+  const result = await generationService.generateOrGetSheet({
+    shopId: shop.id,
+    sheetDate: "2026-02-01",
+    prismaClient: db,
+  });
+
+  assert.strictEqual(result.isNew, true);
+  assert.strictEqual(createManyCalls, 1, "Must execute exactly 1 batched createMany call");
+  assert.strictEqual(result.sheet.items.length, 3);
+  assert.strictEqual(result.sheet.items[0].brandName, "Royal Challenge");
+  assert.strictEqual(result.sheet.items[1].brandName, "Imperial Blue");
+  assert.strictEqual(result.sheet.items[2].brandName, "Kingfisher Strong");
+  for (const item of result.sheet.items) {
+    assert.strictEqual(item.rate, 0, "Initial rate must be 0");
+  }
+});
+
+

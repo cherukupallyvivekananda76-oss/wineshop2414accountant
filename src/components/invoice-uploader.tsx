@@ -16,8 +16,6 @@ import {
   AlertCircle,
   RefreshCw,
   Clock,
-  HardDrive,
-  FilePlus,
 } from "lucide-react";
 import {
   formatFileSize,
@@ -51,6 +49,8 @@ interface InvoiceUploaderProps {
   onInvoiceCountChange?: (count: number) => void;
 }
 
+const inflightInvoiceFetchMap = new Map<string, Promise<Response>>();
+
 export function InvoiceUploader({
   sheetId,
   sheetDate,
@@ -70,47 +70,68 @@ export function InvoiceUploader({
   // Drag-and-drop visual hover state
   const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastFetchedKeyRef = useRef<string | null>(null);
+  const onInvoiceCountChangeRef = useRef(onInvoiceCountChange);
+  onInvoiceCountChangeRef.current = onInvoiceCountChange;
 
   /**
-   * Fetch all invoices attached to the active daily sheet
+   * Fetch all invoices attached to the active daily sheet (deduplicated)
    */
-  const loadInvoices = useCallback(async () => {
-    if (!sheetId || sheetId.startsWith("demo-sheet")) {
-      setInvoices([]);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    setErrorMessage(null);
-
-    try {
-      const res = await fetch(`/api/sheets/${sheetId}/invoices`);
-      if (res.ok) {
-        const data = await res.json();
-        const list = data.invoices || [];
-        setInvoices(list);
-        onInvoiceCountChange?.(list.length);
-      } else if (res.status === 404) {
+  const loadInvoices = useCallback(
+    async (force = false) => {
+      if (!sheetId || sheetId.startsWith("demo-sheet")) {
         setInvoices([]);
-        onInvoiceCountChange?.(0);
-      } else {
-        const err = await res.json().catch(() => ({}));
-        setErrorMessage(err.error || "Failed to load attached invoices.");
+        setLoading(false);
+        return;
       }
-    } catch {
-      setErrorMessage("Network error fetching invoices.");
-    } finally {
-      setLoading(false);
-    }
-  }, [sheetId, onInvoiceCountChange]);
+
+      const fetchKey = `${sheetId}:${sheetDate}`;
+      if (!force && lastFetchedKeyRef.current === fetchKey) {
+        return;
+      }
+      lastFetchedKeyRef.current = fetchKey;
+
+      setLoading(true);
+      setErrorMessage(null);
+
+      try {
+        let reqPromise = inflightInvoiceFetchMap.get(sheetId);
+        if (!reqPromise || force) {
+          reqPromise = fetch(`/api/sheets/${sheetId}/invoices`);
+          inflightInvoiceFetchMap.set(sheetId, reqPromise);
+        }
+
+        const res = await reqPromise;
+        inflightInvoiceFetchMap.delete(sheetId);
+
+        if (res.ok) {
+          const data = await res.clone().json();
+          const list = data.invoices || [];
+          setInvoices(list);
+          onInvoiceCountChangeRef.current?.(list.length);
+        } else if (res.status === 404) {
+          setInvoices([]);
+          onInvoiceCountChangeRef.current?.(0);
+        } else {
+          const err = await res.clone().json().catch(() => ({}));
+          setErrorMessage(err.error || "Failed to load attached invoices.");
+        }
+      } catch {
+        inflightInvoiceFetchMap.delete(sheetId);
+        setErrorMessage("Network error fetching invoices.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [sheetId, sheetDate]
+  );
 
   useEffect(() => {
     setDuplicateError(null);
     setErrorMessage(null);
     setSuccessMessage(null);
-    loadInvoices();
-  }, [loadInvoices, sheetDate]);
+    loadInvoices(false);
+  }, [loadInvoices]);
 
   /**
    * Uploads one or multiple PDF delivery challan files
@@ -135,7 +156,6 @@ export function InvoiceUploader({
     const duplicates: string[] = [];
 
     for (const file of files) {
-      // Client-side quick validation
       if (!file.name.toLowerCase().endsWith(".pdf")) {
         errors.push(`"${file.name}": Only PDF documents (.pdf) are permitted.`);
         continue;
@@ -195,7 +215,7 @@ export function InvoiceUploader({
       }, 5000);
     }
 
-    await loadInvoices();
+    await loadInvoices(true);
     setUploading(false);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
@@ -225,7 +245,7 @@ export function InvoiceUploader({
       if (res.ok) {
         setInvoices((prev) => {
           const next = prev.filter((inv) => inv.id !== invoiceId);
-          onInvoiceCountChange?.(next.length);
+          onInvoiceCountChangeRef.current?.(next.length);
           return next;
         });
         setSuccessMessage(`Delivery challan "${filename}" deleted.`);
@@ -288,14 +308,14 @@ export function InvoiceUploader({
               </span>
             </h2>
             <p className="text-xs text-stone-400">
-              Attach multiple delivery invoices (Beer & Liquor challans) with SHA-256 deduplication
+              Attach multiple delivery invoices (Beer &amp; Liquor challans) with SHA-256 deduplication
             </p>
           </div>
         </div>
 
         <button
           type="button"
-          onClick={loadInvoices}
+          onClick={() => loadInvoices(true)}
           disabled={loading || uploading}
           title="Refresh Invoices"
           className="self-start sm:self-auto p-1.5 bg-stone-800 hover:bg-stone-700 text-stone-300 border border-stone-700 rounded-lg text-xs font-semibold transition disabled:opacity-50"
@@ -360,7 +380,7 @@ export function InvoiceUploader({
             <div className="flex flex-col items-center gap-2">
               <RefreshCw className="w-8 h-8 text-amber-500 animate-spin" />
               <p className="text-xs font-semibold text-stone-200">
-                Verifying SHA-256 hash & uploading PDF...
+                Verifying SHA-256 hash &amp; uploading PDF...
               </p>
             </div>
           ) : (
@@ -370,13 +390,13 @@ export function InvoiceUploader({
               </div>
               <div>
                 <p className="text-sm font-semibold text-stone-200">
-                  Drag & drop delivery challan PDF here, or{" "}
+                  Drag &amp; drop delivery challan PDF here, or{" "}
                   <span className="text-amber-400 underline underline-offset-2">
                     Browse Files
                   </span>
                 </p>
                 <p className="text-[11px] text-stone-500 mt-0.5">
-                  Supports Beer & IMFL liquor invoices (PDF up to 20MB)
+                  Supports Beer &amp; IMFL liquor invoices (PDF up to 20MB)
                 </p>
               </div>
             </>
@@ -425,7 +445,10 @@ export function InvoiceUploader({
                       <span>•</span>
                       <span>{formatUploadTimestamp(inv.uploadDate)}</span>
                       <span>•</span>
-                      <span className="font-mono text-[10px] text-stone-600 truncate max-w-[120px]" title={inv.fileHash}>
+                      <span
+                        className="font-mono text-[10px] text-stone-600 truncate max-w-[120px]"
+                        title={inv.fileHash}
+                      >
                         SHA: {inv.fileHash.slice(0, 8)}...
                       </span>
                     </div>
@@ -433,20 +456,21 @@ export function InvoiceUploader({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {/* Outbox Sync Status Badge */}
                   {hasDriveBackup ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800">
                       <CheckCircle2 className="w-3 h-3" />
                       Drive Backup
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-stone-800 text-stone-400 border border-stone-700" title="Transactional Outbox SyncJob Enqueued">
+                    <span
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-stone-800 text-stone-400 border border-stone-700"
+                      title="Transactional Outbox SyncJob Enqueued"
+                    >
                       <Clock className="w-3 h-3 text-amber-500" />
                       Sync Queued
                     </span>
                   )}
 
-                  {/* Delete Button */}
                   {!readOnly && (
                     <button
                       type="button"

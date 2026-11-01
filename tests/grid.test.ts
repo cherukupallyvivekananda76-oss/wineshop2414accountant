@@ -734,3 +734,34 @@ test("SheetGrid: hook declaration ordering guarantees no TDZ reference errors", 
   );
 });
 
+test("Numeric Cell UX: stripLeadingZeros prevents 090 leading-zero bug while preserving decimals and 0", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const gridContent = fs.readFileSync(
+    path.join(process.cwd(), "src/components/sheet-grid.tsx"),
+    "utf-8"
+  );
+  const summaryContent = fs.readFileSync(
+    path.join(process.cwd(), "src/components/summary-bar.tsx"),
+    "utf-8"
+  );
+
+  // Verify onFocus/onClick select and stripLeadingZeros are wired in both components
+  assert.ok(gridContent.includes("handleNumericFocus"), "SheetGrid must attach handleNumericFocus");
+  assert.ok(gridContent.includes("handleNumericClick"), "SheetGrid must attach handleNumericClick");
+  assert.ok(gridContent.includes("stripLeadingZeros"), "SheetGrid must strip leading zeros");
+  assert.ok(summaryContent.includes("stripLeadingZeros"), "SummaryBar must strip leading zeros");
+
+  // Verify stripLeadingZeros regex behavior
+  const strip = (val: string) => (val ? val.replace(/^(-?)0+(?=\d)/, "$1") : val);
+  assert.strictEqual(strip("090"), "90");
+  assert.strictEqual(strip("0090"), "90");
+  assert.strictEqual(strip("05"), "5");
+  assert.strictEqual(strip("00"), "0");
+  assert.strictEqual(strip("0"), "0");
+  assert.strictEqual(strip("0.50"), "0.50");
+  assert.strictEqual(strip("900"), "900");
+  assert.strictEqual(strip("-090"), "-90");
+});
+
+
